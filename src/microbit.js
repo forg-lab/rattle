@@ -17,6 +17,16 @@
 
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
+// The same lines can travel over Bluetooth instead of the cable, for a board
+// on a battery pack. MicroPython on the micro:bit cannot do that, so such a
+// board runs a MakeCode program (microbit/bluetooth/) which speaks the
+// micro:bit's Bluetooth UART service: text in pieces of at most 20 bytes.
+const UART_SERVICE = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
+const BLE_CHUNK = 20;
+// A Bluetooth link carries far less than a cable. Lines waiting to go beyond
+// this many are dropped, not queued: a flash a second late is worse than none.
+const BLE_BACKLOG = 12;
+
 /**
  * One line from the board -> {name, value} or {error}.
  * Pure, so it can be tested without hardware.
@@ -71,6 +81,8 @@ export class MicroBit {
     this.port = null;
     this.reader = null;
     this.writer = null;
+    this.ble = null;             // { device, out } when the link is Bluetooth
+    this.via = null;             // 'usb' | 'bluetooth' while connected
     this.connected = false;
     this.channels = new Map();   // name -> last value, for the UI
     this.onClosed = () => {};    // set by the UI, so a lost board updates it
@@ -88,11 +100,120 @@ export class MicroBit {
     this.echo = 6;
     this.echoOut = 3;            // ...and the first few going the other way
     this.sendFailed = false;
+    this.bleQueue = Promise.resolve();
+    this.blePending = 0;
+    this.bleDropped = false;
     this.silenceTimer = null;
   }
 
   static get available() {
     return typeof navigator !== 'undefined' && 'serial' in navigator;
+  }
+
+  static get bluetoothAvailable() {
+    return typeof navigator !== 'undefined' && 'bluetooth' in navigator;
+  }
+
+  /**
+   * Connect over Bluetooth to a board running the MakeCode program in
+   * microbit/bluetooth/. Must be called from a click: the browser will not
+   * show its device picker otherwise.
+   */
+  async connectBluetooth() {
+    if (!MicroBit.bluetoothAvailable) {
+      this.onLog('this browser has no Web Bluetooth - use Chrome or Edge', 'err');
+      return false;
+    }
+    let device = null;
+    try {
+      device = await navigator.bluetooth.requestDevice({
+        filters: [{ namePrefix: 'BBC micro:bit' }],
+        optionalServices: [UART_SERVICE],
+      });
+      const server = await device.gatt.connect();
+      let service;
+      try {
+        service = await server.getPrimaryService(UART_SERVICE);
+      } catch (_) {
+        throw new Error('this board is not running the rattle Bluetooth program. A board ' +
+                        'flashed with controller.py cannot use Bluetooth: see microbit/README.md');
+      }
+      // Told apart by what they can do, not by name: published examples
+      // disagree about which of the two is "TX".
+      const chars = await service.getCharacteristics();
+      const inn = chars.find((c) => c.properties.notify || c.properties.indicate);
+      const out = chars.find((c) => c.properties.write || c.properties.writeWithoutResponse);
+      if (!inn || !out) throw new Error('the board offered no way to read or write text');
+      const decoder = new TextDecoder();
+      inn.addEventListener('characteristicvaluechanged', (e) => {
+        this.#feed(decoder.decode(e.target.value, { stream: true }));
+      });
+      await inn.startNotifications();
+      device.addEventListener('gattserverdisconnected', () => this.#bleLost());
+      this.#reset();
+      this.ble = { device, out };
+    } catch (e) {
+      // Cancelling the picker is a choice, not a fault.
+      if (e && e.name === 'NotFoundError') return false;
+      this.onLog('could not connect over Bluetooth: ' + ((e && e.message) || e), 'err');
+      try { if (device && device.gatt.connected) device.gatt.disconnect(); } catch (_) { /* gone */ }
+      return false;
+    }
+    this.connected = true;
+    this.via = 'bluetooth';
+    this.onLog('micro:bit connected over Bluetooth · listening', 'ok');
+    this.silenceTimer = setTimeout(() => {
+      if (this.connected && this.channels.size === 0) {
+        this.onLog('micro:bit: connected over Bluetooth, but the board has sent nothing. ' +
+                   'Tilt it: it only sends a reading when the reading changes.', 'warn');
+      }
+    }, 4000);
+    return true;
+  }
+
+  #bleLost() {
+    if (!this.connected || this.via !== 'bluetooth') return;
+    this.connected = false;
+    this.via = null;
+    this.ble = null;
+    clearTimeout(this.silenceTimer);
+    this.onLog('micro:bit: the Bluetooth link dropped', 'warn');
+    this.onClosed();
+  }
+
+  // A line, in pieces the link can carry, one write at a time: a second write
+  // started before the first finishes is refused by the browser.
+  #bleSend(line) {
+    if (this.blePending >= BLE_BACKLOG) {
+      if (!this.bleDropped) {
+        this.bleDropped = true;
+        this.onLog('micro:bit: sending faster than Bluetooth can carry, so some sends are ' +
+                   'being dropped - send less often', 'warn');
+      }
+      return false;
+    }
+    const bytes = new TextEncoder().encode(line);
+    const { out } = this.ble;
+    this.blePending++;
+    this.bleQueue = this.bleQueue.then(async () => {
+      try {
+        for (let i = 0; i < bytes.length; i += BLE_CHUNK) {
+          const piece = bytes.slice(i, i + BLE_CHUNK);
+          if (out.properties.writeWithoutResponse && out.writeValueWithoutResponse) {
+            await out.writeValueWithoutResponse(piece);
+          } else if (out.writeValueWithResponse) {
+            await out.writeValueWithResponse(piece);
+          } else {
+            await out.writeValue(piece);
+          }
+        }
+      } catch (e) {
+        this.#sendError(e);
+      } finally {
+        this.blePending--;
+      }
+    });
+    return true;
   }
 
   async connect() {
@@ -122,6 +243,7 @@ export class MicroBit {
     }
     this.#reset();
     this.connected = true;
+    this.via = 'usb';
     this.onLog('micro:bit connected · listening', 'ok');
     // A port that opens but never speaks is the commonest failure, and looks
     // exactly like a working one until you notice nothing changes.
@@ -138,7 +260,13 @@ export class MicroBit {
 
   async disconnect() {
     this.connected = false;
+    this.via = null;
     clearTimeout(this.silenceTimer);
+    if (this.ble) {
+      const { device } = this.ble;
+      this.ble = null;
+      try { if (device.gatt.connected) device.gatt.disconnect(); } catch (_) { /* already gone */ }
+    }
     try { if (this.reader) await this.reader.cancel(); } catch (_) { /* already gone */ }
     // a port will not close while its writable is locked
     try { if (this.writer) this.writer.releaseLock(); } catch (_) { /* already gone */ }
@@ -166,6 +294,7 @@ export class MicroBit {
       if (this.connected) {
         // Unplugged mid-run. Say so; the program keeps playing on last values.
         this.connected = false;
+        this.via = null;
         try { this.writer && this.writer.releaseLock(); } catch (_) { /* fine */ }
         this.writer = null;
         this.port = null;
@@ -183,9 +312,15 @@ export class MicroBit {
    * once, and the music carries on.
    */
   send(name, value) {
-    if (!this.connected || !this.port || !this.port.writable) return false;
+    if (!this.connected) return false;
     const line = formatLine(name, value);
     if (line === null) return false;
+    if (this.ble) {
+      if (!this.#bleSend(line)) return false;
+      this.#echoSent(line);
+      return true;
+    }
+    if (!this.port || !this.port.writable) return false;
     try {
       if (!this.writer) this.writer = this.port.writable.getWriter();
       // not awaited: writes queue in order, and nothing here waits on the board
@@ -194,12 +329,15 @@ export class MicroBit {
       this.#sendError(e);
       return false;
     }
-    if (this.echoOut > 0) {
-      this.echoOut--;
-      this.onLog('sent to micro:bit: ' + JSON.stringify(line.trim()), '');
-      if (this.echoOut === 0) this.onLog('micro:bit: ...sending quietly from here', '');
-    }
+    this.#echoSent(line);
     return true;
+  }
+
+  #echoSent(line) {
+    if (this.echoOut <= 0) return;
+    this.echoOut--;
+    this.onLog('sent to micro:bit: ' + JSON.stringify(line.trim()), '');
+    if (this.echoOut === 0) this.onLog('micro:bit: ...sending quietly from here', '');
   }
 
   #sendError(e) {

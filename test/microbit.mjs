@@ -111,6 +111,105 @@ bad.connected = true;
 bad.send('flash', 1); bad.send('flash', 1);
 ok(failLog.filter((t) => /^err:could not send/.test(t)).length === 1, 'a failed send is reported once', failLog.join(' | '));
 
+// ------------------------------------------------------------- over Bluetooth
+// The same lines over the micro:bit's Bluetooth UART service, in pieces of at
+// most 20 bytes, one write at a time. A stand-in for navigator.bluetooth.
+function fakeBluetooth({ service = true, cancel = false, slow = 0 } = {}) {
+  const wrote = [];
+  let busy = false;
+  let overlapped = false;
+  const listeners = {};
+  const inn = {
+    properties: { notify: false, indicate: true, write: false, writeWithoutResponse: false },
+    addEventListener: (type, fn) => { listeners[type] = fn; },
+    startNotifications: async () => {},
+  };
+  const out = {
+    properties: { notify: false, indicate: false, write: true, writeWithoutResponse: false },
+    writeValueWithResponse: async (bytes) => {
+      if (busy) overlapped = true;
+      busy = true;
+      if (slow) await new Promise((r) => setTimeout(r, slow));
+      wrote.push(new TextDecoder().decode(bytes));
+      busy = false;
+    },
+  };
+  const device = {
+    gatt: {
+      connected: false,
+      connect: async () => {
+        device.gatt.connected = true;
+        return { getPrimaryService: async () => { if (!service) throw new Error('no such service'); return { getCharacteristics: async () => [out, inn] }; } };
+      },
+      disconnect: () => { device.gatt.connected = false; },
+    },
+    addEventListener: (type, fn) => { listeners[type] = fn; },
+  };
+  const api = {
+    requestDevice: async (opts) => {
+      api.asked = opts;
+      if (cancel) { const e = new Error('cancelled'); e.name = 'NotFoundError'; throw e; }
+      return device;
+    },
+  };
+  Object.defineProperty(globalThis.navigator, 'bluetooth', { value: api, configurable: true });
+  return {
+    wrote, device, api,
+    get overlapped() { return overlapped; },
+    say: (text) => listeners.characteristicvaluechanged({ target: { value: new TextEncoder().encode(text) } }),
+    drop: () => listeners.gattserverdisconnected(),
+  };
+}
+const settle = (ms = 30) => new Promise((r) => setTimeout(r, ms));
+if (typeof globalThis.navigator === 'undefined') globalThis.navigator = {};
+
+{
+  const heardBle = [];
+  const logBle = [];
+  let closed = 0;
+  const fb = fakeBluetooth({ slow: 2 });
+  const bt = new MicroBit((name, value) => heardBle.push(`${name}=${value}`), (text, kind) => logBle.push(kind + ':' + text));
+  bt.onClosed = () => { closed++; };
+  ok(await bt.connectBluetooth() === true && bt.connected && bt.via === 'bluetooth', 'bluetooth: connects', logBle.join(' | '));
+  ok(fb.api.asked.optionalServices[0] === '6e400001-b5a3-f393-e0a9-e50e24dcca9e' && /micro:bit/.test(fb.api.asked.filters[0].namePrefix),
+     'bluetooth: asks for a micro:bit and its UART service', JSON.stringify(fb.api.asked));
+  fb.say('tilt_x,0.2');
+  fb.say('5\r\na,1\r\n');
+  ok(heardBle.join() === 'tilt_x=0.25,a=1', 'bluetooth: a line split across packets is reassembled', heardBle.join(' '));
+  ok(bt.send('flash', 1) && bt.send('a_very_long_channel_name_here', 0.3333), 'bluetooth: a send goes');
+  await settle(60);
+  ok(fb.wrote.join('') === 'flash,1\na_very_long_channel_name_here,0.3333\n', 'bluetooth: arrives whole and in order', JSON.stringify(fb.wrote));
+  ok(fb.wrote.every((w) => new TextEncoder().encode(w).length <= 20) && fb.wrote.length === 3, 'bluetooth: in pieces of at most 20 bytes', JSON.stringify(fb.wrote));
+  ok(!fb.overlapped, 'bluetooth: one write at a time');
+  let went = 0;
+  for (let i = 0; i < 40; i++) if (bt.send('flash', 1)) went++;
+  ok(went === 12 && logBle.filter((t) => /^warn:.*dropped/.test(t)).length === 1, 'bluetooth: a flood is thinned, and said once', went + ' | ' + logBle.join(' | '));
+  await settle(120);
+  ok(bt.send('flash', 1), 'bluetooth: ...and sends go again once the backlog clears');
+  fb.drop();
+  ok(!bt.connected && closed === 1 && bt.send('flash', 1) === false, 'bluetooth: a dropped link is noticed, and sends stop');
+}
+{
+  const fb = fakeBluetooth();
+  const bt = new MicroBit(() => {}, () => {});
+  await bt.connectBluetooth();
+  await bt.disconnect();
+  ok(!bt.connected && !fb.device.gatt.connected && bt.via === null, 'bluetooth: disconnecting lets go of the board');
+}
+{
+  const said = [];
+  fakeBluetooth({ service: false });
+  const bt = new MicroBit(() => {}, (text, kind) => said.push(kind + ':' + text));
+  ok(await bt.connectBluetooth() === false && !bt.connected && said.some((t) => /^err:.*controller\.py cannot use Bluetooth/.test(t)),
+     'bluetooth: a board without the program is refused, and the log says why', said.join(' | '));
+}
+{
+  const said = [];
+  fakeBluetooth({ cancel: true });
+  const bt = new MicroBit(() => {}, (text, kind) => said.push(kind + ':' + text));
+  ok(await bt.connectBluetooth() === false && said.length === 0, 'bluetooth: cancelling the picker is not an error', said.join(' | '));
+}
+
 // ------------------------------------------------- what mb() and hit() mean
 function session(prog, script, beats = 8) {
   mp.runPython(runtime); mp.runPython('_reset()'); mp.runPython('_prime(0)');

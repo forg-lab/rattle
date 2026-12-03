@@ -1,0 +1,25 @@
+{
+    "name": "rattle-bluetooth",
+    "description": "rattle over Bluetooth: readings up, send() lines down, on the micro:bit UART service",
+    "dependencies": {
+        "core": "*",
+        "bluetooth": "*"
+    },
+    "files": [
+        "main.ts"
+    ],
+    "yotta": {
+        "config": {
+            "microbit-dal": {
+                "bluetooth": {
+                    "open": 1,
+                    "whitelist": 0,
+                    "security_level": null
+                }
+            }
+        }
+    },
+    "supportedTargets": [
+        "microbit"
+    ]
+}

@@ -772,29 +772,41 @@ function drawMbPanel(force) {
   });
 }
 
+const bleBtn = document.getElementById('mb-ble');
+
+// One board at a time, by cable or by Bluetooth. Whichever is connected keeps
+// its button, lit; the other steps aside until it is let go.
 function setMbUi(on) {
-  mbBtn.classList.toggle('on', on);
-  mbBtn.textContent = on ? 'micro:bit ·' : 'micro:bit';
+  const ble = on && microbit.via === 'bluetooth';
+  const usb = on && !ble;
+  mbBtn.classList.toggle('on', usb);
+  mbBtn.textContent = usb ? 'micro:bit \u00b7' : 'micro:bit';
+  bleBtn.classList.toggle('on', ble);
+  bleBtn.textContent = ble ? 'bluetooth \u00b7' : 'bluetooth';
+  mbBtn.hidden = !MicroBit.available || ble;
+  bleBtn.hidden = !MicroBit.bluetoothAvailable || usb;
   mbPanel.hidden = !on;
   if (on) drawMbPanel(true);
 }
 
-if (MicroBit.available) {
-  mbBtn.hidden = false;
-  mbBtn.onclick = async () => {
+function mbButton(btn, connect) {
+  btn.hidden = false;
+  btn.onclick = async () => {
     if (microbit.connected) {
       await microbit.disconnect();
     } else {
       mbCount.clear();
-      await microbit.connect();
+      await connect();
     }
     setMbUi(microbit.connected);
     view.focus();
   };
-  // The read loop can end on its own - unplugged, or the board reset - and the
-  // button must not go on claiming a connection that is gone.
-  microbit.onClosed = () => setMbUi(false);
 }
+if (MicroBit.available) mbButton(mbBtn, () => microbit.connect());
+if (MicroBit.bluetoothAvailable) mbButton(bleBtn, () => microbit.connectBluetooth());
+// The link can end on its own - unplugged, out of range, or the board reset -
+// and the button must not go on claiming a connection that is gone.
+microbit.onClosed = () => setMbUi(false);
 
 const vizBtn = document.getElementById('viz-toggle');
 const codeOpacity = document.getElementById('code-opacity');
@@ -852,7 +864,7 @@ const DEMO_GROUPS = [
     '17-cellular-automaton']],
   ['demos: visuals', ['10-visuals', '11-orbits', '12-particles', '13-strobe', '18-cellular-automaton-visuals',
     '19-follow-the-note']],
-  ['demos: micro:bit', ['14-microbit', '21-microbit-lights', '22-microbit-radio']],
+  ['demos: micro:bit', ['14-microbit', '21-microbit-lights', '22-microbit-radio', '23-microbit-bluetooth']],
 ];
 {
   const filed = new Set();

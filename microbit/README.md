@@ -233,6 +233,37 @@ slept. It is a question about the beat, not a counter — asking twice in one
 pass answers the same both times — so it behaves like `every()` rather than
 like something you have to remember to advance.
 
+## Without the cable: Bluetooth
+
+A board on a battery pack can talk to rattle over Bluetooth, so a student can
+stand up and move with it. `mb()`, `hit()` and `send()` are unchanged; click
+**bluetooth** in rattle's header instead of **micro:bit**.
+
+It needs a different program on the board. MicroPython on the micro:bit cannot
+use Bluetooth, so `controller.py` will not do: the Bluetooth program is
+MakeCode, in [`bluetooth/main.ts`](bluetooth/main.ts), with the steps for
+putting it on a board at the top of the file. The step people miss is turning
+on **No Pairing Required** in the MakeCode project settings; without it the
+browser cannot connect.
+
+What to know before choosing it:
+
+- **One or the other.** A board runs the Bluetooth program or `controller.py`.
+  Bluetooth and the radio cannot be on together, so a Bluetooth board does not
+  hear the rest of the room.
+- **It is slower.** A reading is sent only when it changes, about ten times a
+  second at most, and `send()` should be a few a second, not one on every
+  sixteenth note. rattle drops sends it cannot get out in time and says so
+  once in the log.
+- **Chrome or Edge**, on a laptop, Chromebook or Android. Not iPhone or iPad.
+- **The board program is not Python.** Students can read it and add names to
+  it, but it is MakeCode's JavaScript, with different function names.
+- **No logo touch.** The program leaves it out so one file works on V1 and V2.
+
+If the picker shows no board, the board is not advertising: check it has power
+and is running the Bluetooth program. If rattle says the board "is not running
+the rattle Bluetooth program", it found a micro:bit with something else on it.
+
 ## If it seems to do nothing
 
 Click **micro:bit** and watch the log and the panel in the bottom-left corner.
