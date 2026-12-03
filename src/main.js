@@ -881,7 +881,29 @@ for (const [label, pieces] of [['tutorial', LESSONS], ['visuals tutorial', VIZ_L
   o.textContent = '\u21BA reset this lesson';
   g.append(o);
 }
-menuGroup('demos', DEMOS);
+// The demos, by what they are about, in the order worth meeting them. The
+// files keep their numbers (links and saved places name them); only the menu
+// is regrouped. A demo nobody has filed yet lands in "more demos", so adding a
+// file never makes it vanish.
+const DEMO_GROUPS = [
+  ['demos: first steps', ['00-welcome', '01-hello', '02-live-loops']],
+  ['demos: sound', ['03-scales-and-chords', '08-synths-and-effects', '05-signals', '06-sliders']],
+  ['demos: patterns', ['04-randomness', '07-polyrhythm', '09-python-loops', '15-fibonacci', '16-markov',
+    '17-cellular-automaton']],
+  ['demos: visuals', ['10-visuals', '11-orbits', '12-particles', '13-strobe', '18-cellular-automaton-visuals',
+    '19-follow-the-note']],
+  ['demos: micro:bit and rooms', ['14-microbit', '21-microbit-lights', '20-room']],
+];
+{
+  const filed = new Set();
+  for (const [label, files] of DEMO_GROUPS) {
+    const pieces = files.map((f) => DEMOS.find((d) => d.file === f)).filter(Boolean);
+    for (const d of pieces) filed.add(d);
+    if (pieces.length) menuGroup(label, pieces);
+  }
+  const rest = DEMOS.filter((d) => !filed.has(d));
+  if (rest.length) menuGroup('more demos', rest);
+}
 if (current) demoSel.value = current.file;
 // a reload in the middle of a visuals lesson comes back with the canvas on
 if (current && current.viz) setViz(true);
