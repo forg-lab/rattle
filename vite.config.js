@@ -73,10 +73,7 @@ export default defineConfig(({ command }) => ({
   // host:true binds every interface rather than just ::1, so localhost resolves
   // over IPv4 too - and a real phone on the same network can reach it, which
   // matters now there is a mobile layout to test.
-  // A room (?room, src/net) talks to bin/room.mjs, which in class serves the
-  // built site itself. While developing, the dev server passes the socket on.
-  server: { port: 5273, host: true, proxy: { '/room/ws': { target: 'ws://localhost:5274', ws: true } } },
-  preview: { proxy: { '/room/ws': { target: 'ws://localhost:5274', ws: true } } },
+  server: { port: 5273, host: true },
   worker: { format: 'es' },
   build: {
     rollupOptions: {

@@ -107,22 +107,8 @@ self.onmessage = (ev) => {
       postMessage({ type: 'error', line: e.line || -1, text: String(e.message || e) });
       return;
     }
-    let wait = 0;
     try {
-      const now = audioNow();
-      let prime = String(now);
-      // In a room the page sends where the next shared bar line falls. It is
-      // used only when nothing is playing: a Run that starts the music starts
-      // it there, and a hot swap is left exactly where it is.
-      const st = msg.start;
-      if (st && Number.isFinite(st.at) && Number.isFinite(st.beat)) {
-        mp.runPython('_ALIVE = _alive()');
-        if (!mp.globals.get('_ALIVE') && st.at > now) {
-          prime = st.at + ',' + st.beat;
-          wait = st.at - now;
-        }
-      }
-      mp.runPython('_prime(' + prime + ')');
+      mp.runPython('_prime(' + audioNow() + ')');
       // The source crosses as a global rather than being run directly, so the
       // runtime can compile it under a filename of its own and know how many
       // lines sit above the user's first one.
@@ -133,7 +119,7 @@ self.onmessage = (ev) => {
       mp.runPython('_flush()');
       const out = mp.globals.get('_OUT');
       if (out) postMessage({ type: 'events', data: out });
-      postMessage({ type: 'ok', loops: mp.globals.get('_LOOPS') || '', wait });
+      postMessage({ type: 'ok', loops: mp.globals.get('_LOOPS') || '' });
     } catch (e) {
       const { line, text } = pyError(e);
       const hint = line >= 1 && text.startsWith('SyntaxError') ? syntaxHint(msg.code, line) : '';
@@ -159,30 +145,8 @@ self.onmessage = (ev) => {
   if (msg.type === 'mb') {
     // Same route a slider drag takes, for the same reason: the value is read
     // at emit time, so it crosses into logical time without touching the clock.
-    //
-    // A reading from a room can be for a beat (see send in runtime.py): it is
-    // held until this machine's threads reach that beat. One that turns up
-    // after they have passed it is reported, so the room panel can say so.
-    // quiet is a value to hold rather than an event: it leaves hit() alone.
     try {
-      const name = JSON.stringify(msg.name);
-      const value = Number(msg.value);
-      if (Number.isFinite(msg.beat)) {
-        mp.runPython('_recv_mb(' + name + ',' + value + ',' + msg.beat + ')');
-        if (mp.globals.get('_LATE')) postMessage({ type: 'late', name: msg.name });
-      } else {
-        mp.runPython('_set_mb(' + name + ',' + value + (msg.quiet ? ',True' : '') + ')');
-      }
-    } catch (e) {
-      postMessage({ type: 'error', line: -1, text: String(e.message || e) });
-    }
-    return;
-  }
-
-  if (msg.type === 'room') {
-    // the room's tempo becomes the one a program starts at
-    try {
-      mp.runPython('_set_room_bpm(' + Number(msg.bpm) + ')');
+      mp.runPython('_set_mb(' + JSON.stringify(msg.name) + ',' + Number(msg.value) + ')');
     } catch (e) {
       postMessage({ type: 'error', line: -1, text: String(e.message || e) });
     }

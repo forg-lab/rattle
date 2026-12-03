@@ -12,7 +12,7 @@ export const VIZ_CALLS = [...VIZ_SHAPES, ...VIZ_STATE];
 // Calls the transform tags with their source location. Sound and drawing calls
 // need it for the highlighter; slider() needs it because its position IS its
 // identity.
-// send() is tagged too: a message leaving for the room flashes like a note.
+// send() is tagged too: a message on its way out flashes like a note.
 export const TAGGED_CALLS = [...SOUND_CALLS, 'slider', 'send', ...VIZ_CALLS];
 export const SLEEP_CALL = 'sleep';
 export const LOOP_CALL = 'live_loop';
@@ -125,7 +125,7 @@ export const FUNCS = {
   },
   send: {
     sig: 'send(name, value=1, delay=None)',
-    doc: 'Publish a channel to the room, for everyone in it to read with mb(name) and hit(name) \u2014 your own loops included. Values carry 0..1, like a board\u2019s; a bare send("go") is worth 1, which is what hit("go") listens for. In a room it is heard `delay` beats later, by everyone including you, and on the same beat; left out, that is one beat (the fewest whole beats that make 0.4s). delay=0 is heard by you at once and by everyone else late: the network, made audible. Outside a room (the address has no ?room) only this page hears it.',
+    doc: 'Publish a channel, for your own loops to read with mb(name) and hit(name), and for a connected micro:bit to hear: on a board running controller.py, send("flash") flashes the LEDs and send("glow", 0.5) holds a brightness. Values carry 0..1, like a board\u2019s; a bare send("go") is worth 1, which is what hit("go") listens for. It takes effect at once, or `delay` beats later.',
   },
   beat: {
     sig: 'beat()',
@@ -202,7 +202,7 @@ export const PARAM_DOCS = {
   values: ['The list to step through, one entry per `step` beats. Wraps.'],
   label: ['Name shown on the slider.'],
   offset: ['Shift the grid. every(4, 1) fires on beats 1, 5, 9 rather than 0, 4, 8.', '0'],
-  name: ['The channel name: what the board prints before the comma, or what someone in the room passed to send().'],
+  name: ['The channel name: what the board prints before the comma, or what was passed to send().'],
   value: ['What to send, 0..1. Left out, it is 1 - a trigger for hit().', '1'],
 
   // --- shapes: position and life
@@ -256,7 +256,7 @@ export const PARAM_DOCS_BY_FUNC = {
   mirror: { n: ['Kaleidoscope wedges. 1 is off. Capped at 12, since each one costs a draw per shape.', '1'] },
   seq: { step: ['Beats per entry.', '1'] },
   send: {
-    delay: ['How many beats from now it takes effect, for everyone at once. Fractions are fine. 0 means now: you hear it on this beat, and the room hears it late, as soon as it arrives.', 'one beat in a room (the fewest that make 0.4s); none alone'],
+    delay: ['How many beats from now it takes effect. Fractions are fine. 0, or left out, means now.', 'none'],
   },
   slider: {
     lo: ['Bottom of the slider\u2019s travel. Taken from the signal if you pass one.', '0'],

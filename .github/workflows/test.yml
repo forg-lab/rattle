@@ -28,10 +28,9 @@ jobs:
       # whole run is a few seconds.
       - run: npm test
 
-  # The test files that do need something installed: the offline renderer runs
-  # on node-web-audio-api, a native package, and the room server on ws. Kept
-  # apart so the job above stays install-free, and required here so neither
-  # can quietly skip.
+  # The one test file that does need something installed: the offline renderer
+  # runs on node-web-audio-api, a native package. Kept apart so the job above
+  # stays install-free, and required here so it cannot quietly skip.
   render:
     runs-on: ubuntu-latest
     steps:
@@ -44,7 +43,3 @@ jobs:
       - run: node test/offline.mjs
         env:
           RATTLE_REQUIRE_RENDER: '1'
-      # The room server needs the ws package, optional for the same reason.
-      - run: node test/roomserver.mjs
-        env:
-          RATTLE_REQUIRE_ROOM: '1'

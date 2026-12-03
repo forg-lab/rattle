@@ -602,36 +602,32 @@ def a():
   },
 
   {
-    id: 'room',
-    title: 'Room',
+    id: 'microbit',
+    title: 'micro:bit',
     blurb:
-      'Channels shared by everyone at the same address, when that address has ?room in it. ' +
-      'send() publishes one; mb() and hit() read it. In a room, what you send is heard one beat later by everyone, ' +
-      'yourself included, and on the same beat. Here there is no room, so this box hears itself, at once.',
+      'Channels: named values from 0 to 1. A board plugged in over USB sends them, mb() and hit() read them, ' +
+      'and send() publishes one from the program.',
     entries: [
       {
         name: 'send',
         sig: 'send(name, value=1, delay=None)',
         blurb:
           'Publish a channel: a value from 0 to 1, or with no value, the news that something happened. ' +
-          'Everyone in the room reads it with mb(name, lo, hi) and hit(name), your own loops included. ' +
-          'In a room it lands one beat after you send it (the fewest whole beats that make 0.4s), on the same beat ' +
-          'for everybody, so send on beat 15 for something to happen on 16. delay= says how many beats instead: ' +
-          'delay=4 is a cue a bar ahead, and delay=0 is heard by you now and by the room late, which is what network ' +
-          'latency sounds like. With no room, as here, it is read at once, or delay beats later. ' +
-          'A connected micro:bit hears it too: send("flash") flashes the LEDs of a board running controller.py.',
+          'Your own loops read it with mb(name, lo, hi) and hit(name), as if it came from a board. ' +
+          'A connected micro:bit running controller.py hears it too: send("flash") flashes its LEDs, and ' +
+          'send("glow", 0.5) holds a brightness. It takes effect at once; delay= says how many beats later instead.',
         code: `@live_loop("tx")
 def tx():
-    send("x", sine(8, 0, 1))
+    send("glow", sine(8, 0, 1))
     if every(4):
-        send("go", delay=1)
+        send("flash", delay=1)
     sleep(0.5)
 
 @live_loop("rx", sync="tx")
 def rx():
     use_synth("pluck")
-    play(57, cutoff=mb("x", 55, 110), release=0.3, amp=0.4)
-    if hit("go"):
+    play(57, cutoff=mb("glow", 55, 110), release=0.3, amp=0.4)
+    if hit("flash"):
         sample("cowbell", amp=0.3)
     sleep(0.5)
 `,

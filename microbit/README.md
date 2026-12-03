@@ -106,9 +106,88 @@ On the board, `heard()` returns what has arrived since the last pass as
 pin, a different picture. The log shows the first three lines sent, so "the
 board does nothing" can be told apart from "nothing was sent".
 
-A `send()` still reaches your own loops (`hit("flash")` is true), and still
-goes to a room if you are in one. A send from somebody else in the room does
-not reach your board.
+A `send()` still reaches your own loops (`hit("flash")` is true). `flash` and
+`glow` stop at your own board. Any other name is passed on by radio to every
+other board in the room, which is the next section.
+
+### Talking to the rest of the room
+
+Every micro:bit has a short-range radio in it (the board's own broadcast
+radio, not Bluetooth and not wifi), and `controller.py` uses it as a relay
+between its laptop and the room. There is no server and nothing to join:
+
+1. A program calls `send("ana_go")`, and rattle writes the line down the cable.
+2. Ana's board does not act on that name itself, so it broadcasts it.
+3. Every other board that hears it prints `ana_go,1.0` up its own cable, so
+   `hit("ana_go")` is true, and `mb("ana_go")` reads the value, on that laptop.
+
+```python
+@live_loop("call")
+def call():
+    send("ana_go")             # on Ana's laptop
+    sleep(8)
+
+@live_loop("answer")
+def answer():
+    if hit("ana_go"):          # on everybody else's
+        sample("clap")
+    sleep(0.25)
+```
+
+`demos/22-microbit-radio.py` is the whole thing, sending and answering.
+
+What to know before putting thirty of them in a room:
+
+- **Every board needs flashing again** with this `controller.py`. A board
+  with an older copy neither sends nor hears, and nothing says so: it simply
+  never joins in.
+- **The group number.** `GROUP` near the top of `controller.py` is 7. Boards
+  only hear boards with the same number, so a class shares one, and a class
+  within earshot (next door, or the floor above) should pick another, 0 to
+  255, before flashing. It is not a password. Anybody who sets the same number
+  hears and can send.
+- **Names carry the sender.** The whole room shares one set of names, so a
+  message is named for who sent it: `ana_go`, `ben_note`. Nothing enforces
+  that. Two students who both send `go` will each set off the other's
+  listeners, which is a quick way to learn the convention. Names are letters,
+  digits and underscores, 32 characters at most, as everywhere in rattle;
+  the board drops anything else.
+- **Only what a program sends is passed on.** Tilt, light, buttons and shakes
+  stay on their own cable. To share a button, send it:
+  `if hit("a"): send("ana_a")`. Thirty boards broadcasting fifty readings a
+  second each would leave the channel no room for anything.
+- **Send things that happen, not things that vary.** One channel is shared by
+  the whole room, and two boards transmitting at the same instant lose both
+  packets. A call every few beats from everyone is fine. `send()` in a
+  `sleep(0.125)` loop from everyone is not: messages start going missing, for
+  everybody. A board also refuses to have more than eight messages on the go
+  at once, and drops the rest.
+- **It lands on the next loop pass, and there is no shared beat.** A message
+  takes a few hundredths of a second to cross the room, then waits for the
+  listening loop to come round, exactly as a button press does. Each laptop
+  keeps its own tempo and its own bar line; nothing here lines them up. Two
+  laptops both at 120 bpm will not have their kicks together, and a message
+  cannot make them. So write call and answer, cues and hand-offs, not parts
+  that have to lock.
+- **The radio can drop a message.** Nobody acknowledges anything. Each
+  message is transmitted three times, a pass or two apart, and each copy
+  carries the same number so that a board hearing two of them passes on one.
+  That makes a lost message rare in a classroom, not impossible. Across a
+  hall, or with a body between two boards, expect more.
+- **A message from the room goes up the cable and nowhere else.** It does not
+  flash the listening board's lights, even if it is called `flash`, and a
+  board never broadcasts something it heard by radio. To let the room drive a
+  board's lights there is a commented place in the loop at the bottom of
+  `controller.py`; or do it from the program, where it is one line:
+  `if hit("ana_go"): send("flash")`.
+- **A board with no laptop relays nothing.** A board on a battery pack is
+  running the same program, but nothing is sending it lines and nothing is
+  reading what it prints.
+
+The packet, for anyone extending it, is text: `sender,number,name,value`, for
+example `731204,17,ana_go,1.0`. `sender` is a number the board picks at random
+each time it starts, and `number` counts that board's messages from 0 to 255
+and round again.
 
 ### Make the tilt play, not just turn a knob
 

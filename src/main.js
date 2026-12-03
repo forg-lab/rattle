@@ -72,11 +72,11 @@ const findPiece = (file) => [BLANK, ...LESSONS, ...VIZ_LESSONS, ...DEMOS].find((
 const asked = findPiece(new URLSearchParams(location.search).get('open'));
 if (asked) {
   openLesson(asked.lesson ? asked.file : null);
-  // only `open` comes off: ?room and ?suggest are read further down, and are
-  // part of where the student is
+  // only `open` comes off: ?suggest is read further down, and is part of
+  // where the student is
   const rest = new URLSearchParams(location.search);
   rest.delete('open');
-  // a flag with no value is written back as it came, ?room rather than ?room=
+  // a flag with no value is written back as it came, ?suggest rather than ?suggest=
   const query = rest.toString().replace(/=(?=&|$)/g, '');
   history.replaceState(null, '', location.pathname + (query ? '?' + query : '') + location.hash);
 }
@@ -333,16 +333,10 @@ worker.postMessage({ type: 'init', sab, shared: isolated });
 const publishClock = clockPublisher(engine, worker, isolated, i32, f64);
 
 let ready = false;
-// The worker drops what reaches it before MicroPython is up, and a room can
-// connect sooner than that, so what it sends waits here.
-const beforeReady = [];
-const toWorker = (msg) => { if (ready) worker.postMessage(msg); else beforeReady.push(msg); };
-
 worker.onmessage = (ev) => {
   const m = ev.data;
   if (m.type === 'ready') {
     ready = true;
-    for (const msg of beforeReady.splice(0)) worker.postMessage(msg);
     statusEl.textContent = isolated ? 'ready · atomics clock' : 'ready · fallback clock';
     statusEl.className = 'status ok';
     say('MicroPython ready.' + (isolated ? '' : ' Not cross-origin isolated - using the message-passed clock.'), isolated ? '' : 'warn');
@@ -354,8 +348,6 @@ worker.onmessage = (ev) => {
     consume(m.data);
   } else if (m.type === 'tick') {
     aheadEl.textContent = 'headroom ' + Math.round(m.ahead * 1000) + 'ms';
-  } else if (m.type === 'late') {
-    if (room) room.late(m.name);
   } else if (m.type === 'print') {
     say(m.text.replace(/\n$/, ''));
   } else if (m.type === 'ok') {
@@ -365,16 +357,6 @@ worker.onmessage = (ev) => {
     hasRun = true;
     statusEl.textContent = 'running';
     statusEl.className = 'status ok';
-    // In a room, music that starts from silence starts on the room's next
-    // bar line, which can be most of a bar away.
-    if (m.wait > 0.05) {
-      const waiting = 'waiting for the downbeat';
-      statusEl.textContent = waiting;
-      setTimeout(() => {
-        if (statusEl.textContent === waiting) statusEl.textContent = 'running';
-      }, m.wait * 1000);
-    }
-    if (room) room.ran(lastRun);
   } else if (m.type === 'error') {
     say(m.text + (m.line >= 1 ? ' — line ' + m.line : ''), 'err');
     markError(m.line);
@@ -498,15 +480,9 @@ function consume(data) {
   if (sitesDirty && !sliderBusy) pushSites();
 }
 
-// send(). On the room's count it carries the beat it lands on, a beat or so
-// ahead, and leaves at once: every machine, this one included, holds it until
-// its own threads reach that beat, so the sooner it is on the wire the better.
-// Off the count there is no beat to name; the runtime has already given the
-// value to this page's loops, and the room gets it when it is heard.
-//
-// It also goes to this machine's micro:bit, if one is connected: the board is
-// one more listener, and needs no room.
-let room = null;            // src/net, when the address has ?room
+// send(). The runtime has already given the value to this page's loops. It
+// also goes to this machine's micro:bit, if one is connected: the board is
+// one more listener.
 let soloSaid = false;
 
 function sendOut(when, p) {
@@ -518,18 +494,10 @@ function sendOut(when, p) {
     const at = when + (Number.isFinite(wait) ? wait : 0) + engine.latency();
     setTimeout(() => microbit.send(p.name, value),
                Math.max(0, (at - engine.ctx.currentTime) * 1000));
+  } else if (!soloSaid) {
+    soloSaid = true;
+    say('send(): no micro:bit connected, so only this page hears it', 'warn');
   }
-  if (!room) {
-    if (!soloSaid && !microbit.connected) {
-      soloSaid = true;
-      say('send(): no room and no micro:bit connected, so only this page hears it', 'warn');
-    }
-    return;
-  }
-  const beat = parseFloat(p.beat);
-  if (Number.isFinite(beat)) { room.send(p.name, value, beat); return; }
-  const ms = (when + engine.latency() - engine.ctx.currentTime) * 1000;
-  setTimeout(() => { if (room) room.send(p.name, value); }, Math.max(0, ms));
 }
 
 // -------------------------------------------- clock + highlight render loop
@@ -591,17 +559,12 @@ requestAnimationFrame(frame);
 let started = false;
 let hasRun = false;
 let runId = 0;
-let lastRun = '';
 
 function run() {
   keepLesson();
   if (!ready) { say('still booting MicroPython…', 'warn'); return; }
   if (!started) { engine.start(); started = true; }
   engine.ctx.resume();
-  // A room places the start against the wall clock, which needs the audio
-  // clock to be moving first; on the very first Run it is not yet. hold()
-  // calls run again once it is.
-  if (room && room.hold(run)) return;
   // start() moves t0, so the shared clock is stale until the next frame.
   // Publish it now or the worker primes against the old origin and schedules
   // the whole program into a future the audio clock never reaches.
@@ -615,10 +578,7 @@ function run() {
   view.dispatch({ effects: setSites.of(Decoration.none) });
   sinceRun = ChangeSet.empty(view.state.doc.length);
   runId += 1;
-  lastRun = view.state.doc.toString();
-  // where the room's next bar line falls on this page's clock, or null
-  const start = room ? room.downbeat() : null;
-  worker.postMessage({ type: 'run', code: lastRun, runId, start });
+  worker.postMessage({ type: 'run', code: view.state.doc.toString(), runId });
 }
 
 function stop() {
@@ -892,7 +852,7 @@ const DEMO_GROUPS = [
     '17-cellular-automaton']],
   ['demos: visuals', ['10-visuals', '11-orbits', '12-particles', '13-strobe', '18-cellular-automaton-visuals',
     '19-follow-the-note']],
-  ['demos: micro:bit and rooms', ['14-microbit', '21-microbit-lights', '20-room']],
+  ['demos: micro:bit', ['14-microbit', '21-microbit-lights', '22-microbit-radio']],
 ];
 {
   const filed = new Set();
@@ -971,17 +931,6 @@ if (new URLSearchParams(location.search).has('suggest')) {
     // the panel lives in the log pane, so asking for it opens the pane
     if (logIsMin()) setLogMin(false);
     m.mount({ view, run, aside });
-  });
-}
-
-// A room (src/net): channels shared with everyone at the same address, and a
-// shared downbeat. Like the suggestions it is only there when the address
-// asks for it - ?room - and none of its code is fetched otherwise.
-if (new URLSearchParams(location.search).has('room')) {
-  import('./net/room.js').then((m) => {
-    if (logIsMin()) setLogMin(false);
-    room = m.mount({ view, aside, engine, say, toWorker });
-    if (import.meta.env.DEV) window.__rattle.room = room;
   });
 }
 
