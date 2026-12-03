@@ -26,6 +26,14 @@
 #
 # Read them in rattle with mb("tilt_x", lo, hi) and hit("a").
 #
+# What it hears, when a rattle program calls send():
+#
+#   send("flash")        the LEDs flash, and fade out by themselves
+#   send("glow", 0.5)    the LEDs hold that brightness, 0..1, until told again
+#
+# Those two are only a start: see the loop over heard() at the bottom, and add
+# your own names to it.
+#
 # It sends one reading per line, as
 #
 #     name,value
@@ -45,6 +53,33 @@ def say(name):
         print(name + ",1")
 
 
+_inbox = b""
+
+
+def heard():
+    """What rattle has sent since the last pass, as (name, value) pairs.
+
+    The other direction of the same cable, and the same name,value lines.
+    It never waits: if nothing has arrived, the list is empty.
+    """
+    global _inbox
+    got = []
+    if uart.any():
+        data = uart.read()
+        if data:
+            _inbox += data
+    while b"\n" in _inbox:
+        line, _inbox = _inbox.split(b"\n", 1)
+        try:
+            name, value = str(line, "utf-8").strip().split(",")
+            got.append((name, float(value)))
+        except ValueError:
+            pass    # half a line, or noise on the cable: skip it
+    if len(_inbox) > 64:
+        _inbox = b""    # a line that never ends is not one of ours
+    return got
+
+
 def unit(v, lo, hi):
     """Squash a reading into 0..1, which is the range every channel carries."""
     if v < lo:
@@ -53,6 +88,10 @@ def unit(v, lo, hi):
         v = hi
     return (v - lo) / (hi - lo)
 
+
+level = 0        # how bright the LEDs are, 0..9
+shown = -1       # what they were last set to, so they are only redrawn on a change
+fading = False   # True after a flash: the level drops by itself
 
 while True:
     # --- things that vary: printed every pass, so rattle always has a value
@@ -78,6 +117,23 @@ while True:
         say("shake")
     if pin_logo.is_touched():
         say("logo")
+
+    # --- things rattle tells us: send("flash") and send("glow", 0.5)
+    #
+    # Add your own here. The name is whatever the program sends, and value is
+    # the number that came with it, 0..1 (a bare send("flash") is worth 1).
+    for name, value in heard():
+        if name == "flash":
+            level = 9
+            fading = True
+        elif name == "glow":
+            level = int(unit(value, 0, 1) * 9 + 0.5)
+            fading = False
+    if level != shown:
+        display.show(Image(":".join([str(level) * 5] * 5)))
+        shown = level
+    if fading and level > 0:
+        level -= 1    # one step a pass: a flash is gone in about a fifth of a second
 
     # 20ms is 50 readings a second, which is far finer than any beat you will
     # play. Slower is fine; much faster only floods the cable.

@@ -20,6 +20,7 @@
     "vite": "^8.2.2"
   },
   "optionalDependencies": {
-    "node-web-audio-api": "^1.0.9"
+    "node-web-audio-api": "^1.0.9",
+    "ws": "^8.23.0"
   }
 }

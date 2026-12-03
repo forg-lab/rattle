@@ -1,0 +1,99 @@
+/* The room panel. Loaded with room.js, so none of this reaches a page that is
+   not in a room. Sits where the micro:bit monitor does, and collapses with
+   the log for the same reason. */
+#room-panel {
+  flex: 0 0 auto;
+  border-top: 1px solid var(--line);
+  padding: 7px 12px 9px;
+  font: 11.5px/1.6 var(--mono);
+  color: var(--dim);
+  max-height: 55%;
+  overflow-y: auto;
+}
+body.log-min #room-panel { display: none; }
+
+.rm-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10px;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  margin-bottom: 4px;
+}
+.rm-head > span:first-child::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  margin-right: 6px;
+  background: var(--hot);
+}
+#room-panel[data-status="open"] .rm-head > span:first-child::before { background: var(--accent); }
+.rm-status { letter-spacing: 0; text-transform: none; opacity: .75; text-align: right; }
+
+.rm-sub {
+  font-size: 10px;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  opacity: .65;
+  margin-top: 6px;
+}
+
+.rm-me { display: flex; gap: 6px; margin-bottom: 5px; }
+.rm-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font: inherit;
+  color: var(--fg);
+  background: #1d2129;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 1px 6px;
+}
+.rm-name:focus { outline: none; border-color: var(--accent); }
+.rm-ask .rm-name { border-color: var(--hot); }
+
+.rm-btn {
+  flex: 0 0 auto;
+  font: inherit;
+  font-size: 10.5px;
+  color: var(--dim);
+  background: none;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0 6px;
+  cursor: pointer;
+}
+.rm-btn:hover { color: var(--accent); border-color: var(--accent); }
+
+.rm-peer { display: flex; align-items: center; gap: 6px; }
+.rm-who { flex: 0 1 auto; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rm-when { flex: 1 1 auto; opacity: .6; font-size: 10.5px; white-space: nowrap; }
+.rm-empty { opacity: .6; }
+.rm-code {
+  margin: 3px 0 6px;
+  padding: 6px 8px;
+  max-height: 180px;
+  overflow: auto;
+  font: 11px/1.45 var(--mono);
+  color: var(--fg);
+  background: #1d2129;
+  border-left: 2px solid var(--accent);
+  white-space: pre;
+  user-select: text;
+}
+
+.rm-ch { display: flex; align-items: center; gap: 8px; }
+.rm-chname { flex: 0 0 72px; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rm-bar {
+  flex: 1 1 auto;
+  height: 5px;
+  border-radius: 3px;
+  background: #2a2f39;
+  overflow: hidden;
+}
+.rm-bar i { display: block; height: 100%; background: var(--accent); transition: width .1s linear; }
+.rm-val { flex: 0 0 32px; text-align: right; color: var(--accent); }
+.rm-from { flex: 0 0 52px; text-align: right; opacity: .55; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

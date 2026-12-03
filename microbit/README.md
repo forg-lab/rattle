@@ -77,6 +77,39 @@ def pad():
     sleep(0.25)
 ```
 
+### Talking back to the board
+
+The cable runs both ways. `send()` in a program writes a line to the board, in
+the same `name,value` form the board uses, and `controller.py` acts on two
+names out of the box:
+
+```python
+@live_loop("drums")
+def drums():
+    sample("bd")
+    send("flash")              # the LEDs flash with the kick, and fade
+    sleep(1)
+
+@live_loop("swell")
+def swell():
+    send("glow", sine(8))      # ...or hold a brightness, 0..1
+    sleep(0.25)
+```
+
+The line is written when the note beside it is heard, so the flash lands on
+the kick. Use `flash` or `glow` in one piece, not both: each replaces what the
+other set.
+
+On the board, `heard()` returns what has arrived since the last pass as
+`(name, value)` pairs, and never waits. The loop at the bottom of
+`controller.py` is where to add your own names: a tone on `beep`, a servo on a
+pin, a different picture. The log shows the first three lines sent, so "the
+board does nothing" can be told apart from "nothing was sent".
+
+A `send()` still reaches your own loops (`hit("flash")` is true), and still
+goes to a room if you are in one. A send from somebody else in the room does
+not reach your board.
+
 ### Make the tilt play, not just turn a knob
 
 The obvious thing is to hang tilt off a cutoff. It works, and it is dull: the

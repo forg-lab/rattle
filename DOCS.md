@@ -281,6 +281,128 @@ hear, so a press lands on the next pass rather than instantly. At `sleep(0.25)`
 that is within a sixteenth of where you pressed, which reads as deliberate
 rather than late. Continuous channels have no audible version of this problem.
 
+**Talking back.** `send("flash")` in a program writes a line to a connected
+board, when the note beside it is heard; `controller.py` flashes its LEDs on
+`flash` and holds a brightness on `send("glow", 0.5)`. It needs no room. See
+[microbit/README.md](microbit/README.md) for adding names of your own.
+
+## Room
+
+A room is everyone at the same address with `?room` in it. It is not in the
+public site's menu: a room needs a small server (`node bin/room.mjs`, in the
+[README](README.md)), which hands out the address. Three things are shared.
+
+**Channels.** `send` publishes one; `mb` and `hit` — the same two that read a
+micro:bit — read it, on every machine in the room, the sender's included.
+
+```python
+send("ana_x", 0.7)        # publish a value, 0..1
+send("go")                # ...or just say that something happened: worth 1
+send("go", delay=4)       # ...four beats from now, for everyone
+
+mb("ana_x", 50, 110)      # anyone's channel, mapped, like a board's
+hit("go")                 # True once, each time somebody sends it
+```
+
+```python
+@live_loop("me")
+def me():
+    send("ana_x", slider(0.5, 0, 1))     # my slider, everybody's filter
+    if every(16, 15):
+        send("go")                       # lands on the bar line, a beat on
+    sleep(0.5)
+
+@live_loop("pad")
+def pad():
+    play(48, cutoff=mb("ben_x", 50, 110), release=2)   # ben is holding mine
+    if hit("go"):
+        sample("crash")
+    sleep(2)
+```
+
+Channel names are shared by the whole room, and by any board plugged in, so
+two people sending `x` are taking turns at one value. Put your name in it. A
+name is letters, digits and `_`; anything else is an error on the line that
+sent it. Values carry **0..1**, as a board's do: one outside that is sent as it
+is, clamps when `mb` maps it, and is said once in the log.
+
+What you send is heard **one beat later, by everyone, yourself included, and
+on the same beat**. Every machine is computing a quarter of a second ahead of
+what it plays, so a message for *this* beat would always arrive too late for
+somebody. A `send` is therefore for the next beat: it goes out at once,
+carrying the number of the room beat it lands on, and each machine — the
+sender's too — holds it until its own loops reach that beat. `hit("go")` is
+then true on the same beat everywhere, and `mb("ana_x")` changes on the same
+beat everywhere.
+
+```python
+if every(16, 15):       # the last beat of four bars...
+    send("go")          # ...so it lands on the bar line
+```
+
+"One beat" is the room's beat at 120. In general it is the fewest whole beats
+that make 0.4 seconds: one up to 150 bpm, two up to 300. A loop hears a
+trigger on the pass that falls on that beat, or its first pass after it, so a
+`hit()` wants a loop that sleeps `0.25` or less. Two people sending the same
+trigger for the same beat is one `hit()`, not two.
+
+`delay=` says how many beats instead, fractions included: a send on beat 1.25
+with `delay=2` takes effect on 3.25, for everyone. More notice is a cue — send
+the chord change a bar ahead. Less is a risk: under the default, some machines
+get it after its beat.
+
+`delay=0` is that risk taken on purpose. You hear it on the beat you sent it;
+everyone else hears it as soon as it reaches them. Both machines work that
+beat out at the same moment, a quarter of a second before it sounds, so the
+message has only to lose a race with the network to be late — and then it is
+heard on the listener's next pass: one `sleep` of their loop later, or two if
+the network is slower than that. Two laptops ringing a bell on `hit("go")`
+play a flam, and a listening loop with a finer `sleep` measures the gap more
+closely. On a very fast network it sometimes wins the race and lands on the
+beat after all. Nothing is wrong and nothing is warned about; the panel's late
+count goes up each time it loses. A `delay` that is
+negative or not a number is replaced by the usual one, and the log says so
+once.
+
+If the network takes longer than that beat of notice, the message arrives
+after its beat has been computed. It is not lost: it is heard on the next
+pass, and the panel counts it (`3 late`). A value from before you joined is
+held for `mb()` to read, and does not fire `hit()`; nor does anything, from the
+room or from a board, that happened before a loop started.
+
+With no room there is no beat to wait for: `send` reaches your own loops at
+once — or `delay` beats later, if you gave one — so a piece written for a room
+can be worked on alone, and the log says once that nobody else heard it (unless a micro:bit is connected, which hears it too). The same goes for a Run in a room that did
+not get the room's downbeat.
+
+**The downbeat.** Each page measures how far its clock is from the server's.
+A Run that starts from silence then waits for the room's next bar line —
+`waiting for the downbeat` in the header, for up to a bar — so everyone's bar 1
+is the same bar 1. Re-running while the music plays is the usual hot swap and
+moves nothing. The laptops agree at the *speaker*: each schedules early by its
+own output latency, where the browser reports one.
+
+**The beat.** The room has a tempo, 120 unless the server was told otherwise,
+and a program in a room starts at it; `use_bpm` still wins for whoever calls
+it, and then only the bar line is shared. `beat()` is the room's count rather
+than this Run's, so `every(16)` fires on the same beat for everyone and
+`seq(chords, 8)` is on the same chord — with no message sent at all.
+
+```python
+roots = seq([45, 41, 48, 43], 8)     # the whole room changes chord together
+```
+
+The clock is good to a few milliseconds on a decent network, and the panel in
+the log pane says how good: `clock +3ms ±1ms` is this machine's clock against
+the server's, and how well that is known. Bluetooth speakers add a delay no browser can see. Two
+machines' sound cards also drift apart by a few milliseconds a minute, so a
+loop left running for a long time wanders; Stop and Run puts it back on the
+line.
+
+**The panel** also lists who is here and, for each player, what they last ran:
+`look` unfolds it, `take` puts it in your editor as one edit — undo brings
+yours back — and does not run it.
+
 ## Visuals
 
 Press **visuals** in the header (or `Cmd/Ctrl+Shift+V`) and the canvas appears

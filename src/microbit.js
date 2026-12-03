@@ -45,6 +45,21 @@ export function parseLine(raw) {
   return { name, value };
 }
 
+/**
+ * {name, value} -> the line the board reads, the same `name,value` it sends.
+ * Pure, so it can be tested without hardware. null for anything that should
+ * not go down the cable: the board's MicroPython treats a stray control byte
+ * (Ctrl-C is 0x03) as a keyboard interrupt, so only a checked name and a
+ * finite number ever leave.
+ */
+export function formatLine(name, value) {
+  if (typeof name !== 'string' || !NAME.test(name) || name.length > 32) return null;
+  const v = Number(value);
+  if (!Number.isFinite(v)) return null;
+  // four places is finer than anything a board can show, and keeps 1/3 short
+  return name + ',' + String(Math.round(v * 10000) / 10000) + '\n';
+}
+
 export class MicroBit {
   /**
    * @param onReading (name, value) - called for every accepted reading
@@ -55,6 +70,7 @@ export class MicroBit {
     this.onLog = onLog || (() => {});
     this.port = null;
     this.reader = null;
+    this.writer = null;
     this.connected = false;
     this.channels = new Map();   // name -> last value, for the UI
     this.onClosed = () => {};    // set by the UI, so a lost board updates it
@@ -70,6 +86,8 @@ export class MicroBit {
     // always answered by seeing the actual bytes, and the alternative - a
     // toggle nobody finds - answers it for no one.
     this.echo = 6;
+    this.echoOut = 3;            // ...and the first few going the other way
+    this.sendFailed = false;
     this.silenceTimer = null;
   }
 
@@ -122,7 +140,10 @@ export class MicroBit {
     this.connected = false;
     clearTimeout(this.silenceTimer);
     try { if (this.reader) await this.reader.cancel(); } catch (_) { /* already gone */ }
+    // a port will not close while its writable is locked
+    try { if (this.writer) this.writer.releaseLock(); } catch (_) { /* already gone */ }
     try { if (this.port) await this.port.close(); } catch (_) { /* already gone */ }
+    this.writer = null;
     this.reader = null;
     this.port = null;
     this.channels.clear();
@@ -145,12 +166,46 @@ export class MicroBit {
       if (this.connected) {
         // Unplugged mid-run. Say so; the program keeps playing on last values.
         this.connected = false;
+        try { this.writer && this.writer.releaseLock(); } catch (_) { /* fine */ }
+        this.writer = null;
         this.port = null;
         clearTimeout(this.silenceTimer);
         this.onLog('micro:bit unplugged', 'warn');
         this.onClosed();
       }
     }
+  }
+
+  /**
+   * One message to the board, as a `name,value` line: what send() in a
+   * program becomes. The board reads it with heard() in controller.py.
+   * Returns whether it went. Never throws: a board that has gone away is said
+   * once, and the music carries on.
+   */
+  send(name, value) {
+    if (!this.connected || !this.port || !this.port.writable) return false;
+    const line = formatLine(name, value);
+    if (line === null) return false;
+    try {
+      if (!this.writer) this.writer = this.port.writable.getWriter();
+      // not awaited: writes queue in order, and nothing here waits on the board
+      this.writer.write(new TextEncoder().encode(line)).catch((e) => this.#sendError(e));
+    } catch (e) {
+      this.#sendError(e);
+      return false;
+    }
+    if (this.echoOut > 0) {
+      this.echoOut--;
+      this.onLog('sent to micro:bit: ' + JSON.stringify(line.trim()), '');
+      if (this.echoOut === 0) this.onLog('micro:bit: ...sending quietly from here', '');
+    }
+    return true;
+  }
+
+  #sendError(e) {
+    if (this.sendFailed) return;
+    this.sendFailed = true;
+    this.onLog('could not send to the micro:bit: ' + ((e && e.message) || e), 'err');
   }
 
   /** Split a chunk into lines and hand each to the parser. Exposed for tests. */

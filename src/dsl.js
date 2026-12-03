@@ -12,7 +12,8 @@ export const VIZ_CALLS = [...VIZ_SHAPES, ...VIZ_STATE];
 // Calls the transform tags with their source location. Sound and drawing calls
 // need it for the highlighter; slider() needs it because its position IS its
 // identity.
-export const TAGGED_CALLS = [...SOUND_CALLS, 'slider', ...VIZ_CALLS];
+// send() is tagged too: a message leaving for the room flashes like a note.
+export const TAGGED_CALLS = [...SOUND_CALLS, 'slider', 'send', ...VIZ_CALLS];
 export const SLEEP_CALL = 'sleep';
 export const LOOP_CALL = 'live_loop';
 
@@ -122,6 +123,10 @@ export const FUNCS = {
     sig: 'hit(name)',
     doc: 'True when a new non-zero reading for `name` arrived since this loop last slept. For the things that HAPPEN \u2014 a button, a shake, a touched pin. A question about the beat rather than a counter: asking twice in one pass answers the same both times.',
   },
+  send: {
+    sig: 'send(name, value=1, delay=None)',
+    doc: 'Publish a channel to the room, for everyone in it to read with mb(name) and hit(name) \u2014 your own loops included. Values carry 0..1, like a board\u2019s; a bare send("go") is worth 1, which is what hit("go") listens for. In a room it is heard `delay` beats later, by everyone including you, and on the same beat; left out, that is one beat (the fewest whole beats that make 0.4s). delay=0 is heard by you at once and by everyone else late: the network, made audible. Outside a room (the address has no ?room) only this page hears it.',
+  },
   beat: {
     sig: 'beat()',
     doc: 'This thread\u2019s position in beats since the run started. every() is written in terms of it; use it directly for anything every() does not cover, such as beat() % 8 < 1 for the first beat of each bar.',
@@ -197,7 +202,8 @@ export const PARAM_DOCS = {
   values: ['The list to step through, one entry per `step` beats. Wraps.'],
   label: ['Name shown on the slider.'],
   offset: ['Shift the grid. every(4, 1) fires on beats 1, 5, 9 rather than 0, 4, 8.', '0'],
-  name: ['The channel name the board prints before the comma.'],
+  name: ['The channel name: what the board prints before the comma, or what someone in the room passed to send().'],
+  value: ['What to send, 0..1. Left out, it is 1 - a trigger for hit().', '1'],
 
   // --- shapes: position and life
   x: ['Horizontal position. -1 is the left edge, 1 the right.', '0'],
@@ -249,6 +255,9 @@ export const PARAM_DOCS_BY_FUNC = {
   poly: { n: ['Number of sides. 3 is a triangle, 6 a hexagon; a large n reads as a circle.', '3'] },
   mirror: { n: ['Kaleidoscope wedges. 1 is off. Capped at 12, since each one costs a draw per shape.', '1'] },
   seq: { step: ['Beats per entry.', '1'] },
+  send: {
+    delay: ['How many beats from now it takes effect, for everyone at once. Fractions are fine. 0 means now: you hear it on this beat, and the room hears it late, as soon as it arrives.', 'one beat in a room (the fewest that make 0.4s); none alone'],
+  },
   slider: {
     lo: ['Bottom of the slider\u2019s travel. Taken from the signal if you pass one.', '0'],
     hi: ['Top of the slider\u2019s travel. Taken from the signal if you pass one.', '1'],
@@ -277,6 +286,7 @@ export const PARAMS = {
   sample: ['amp', 'pan', 'rate', 'cutoff', 'room'],
   live_loop: ['sync', 'delay'],
   every: ['offset'],
+  send: ['delay'],
   slider: ['lo', 'hi', 'step', 'label'],
   circle: ['x', 'y', 'r', 'rx', 'ry', 'vr', 'vrx', 'vry', ...VIZ_ARGS],
   rect: ['x', 'y', 'w', 'h', 'vw', 'vh', ...VIZ_ARGS],

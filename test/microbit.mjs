@@ -6,7 +6,7 @@
 // scheduler exactly where the main thread injects them.
 
 import { transform } from '../src/transform.js';
-import { parseLine, MicroBit } from '../src/microbit.js';
+import { parseLine, formatLine, MicroBit } from '../src/microbit.js';
 import { micropython, ok, report } from './lib.mjs';
 
 const { mp, runtime } = await micropython();
@@ -59,6 +59,57 @@ b3.connected = true;
 for (let i = 0; i < 50; i++) b3.feed('x'.repeat(500));
 ok(b3.buf.length <= 4096, 'a board with no newlines cannot grow the buffer without bound',
    `buffer ${b3.buf.length} bytes after 25kB of silence`);
+
+// ------------------------------------------------------- the other direction
+// send() in a program becomes a line down the cable, in the board's own format.
+ok(formatLine('flash', 1) === 'flash,1\n', 'a send is a name,value line', JSON.stringify(formatLine('flash', 1)));
+ok(formatLine('glow', 1 / 3) === 'glow,0.3333\n', 'a long fraction is cut to four places', JSON.stringify(formatLine('glow', 1 / 3)));
+ok(parseLine(formatLine('glow', 0.25)).value === 0.25, 'what goes out reads back as what was sent');
+for (const [name, value, what] of [['bad name', 1, 'a name with a space'], ['a\x03', 1, 'a control byte'],
+  ['x\ny', 1, 'a newline in a name'], ['x', NaN, 'nan'], ['x', Infinity, 'infinity'], [7, 1, 'a name that is not text']]) {
+  ok(formatLine(name, value) === null, `${what} never reaches the cable`);
+}
+
+// a stand-in for the Web Serial port: collects what is written to it
+function fakePort() {
+  const wrote = [];
+  let locked = false;
+  return {
+    wrote,
+    get locked() { return locked; },
+    writable: {
+      getWriter() {
+        locked = true;
+        return {
+          write: (bytes) => { wrote.push(new TextDecoder().decode(bytes)); return Promise.resolve(); },
+          releaseLock: () => { locked = false; },
+        };
+      },
+    },
+    close: () => (locked ? Promise.reject(new Error('locked')) : Promise.resolve()),
+  };
+}
+const outLog = [];
+const tx = new MicroBit(() => {}, (text) => outLog.push(text));
+ok(tx.send('flash', 1) === false, 'a send with no board connected goes nowhere, quietly');
+tx.port = fakePort();
+tx.connected = true;
+const txPort = tx.port;
+ok(tx.send('flash', 1) && tx.send('glow', 0.5), 'a send to a connected board goes');
+ok(txPort.wrote.join('') === 'flash,1\nglow,0.5\n', 'in order, one line each', JSON.stringify(txPort.wrote));
+ok(tx.send('bad name', 1) === false && txPort.wrote.length === 2, 'a bad name is not written');
+for (let i = 0; i < 10; i++) tx.send('flash', 1);
+ok(outLog.filter((t) => /^sent to micro:bit/.test(t)).length === 3, 'the first three sends are echoed to the log, then it goes quiet', outLog.join(' | '));
+await tx.disconnect();
+ok(!txPort.locked, 'disconnecting lets go of the port, so it can close');
+
+// a port whose write fails is said once, and never throws into the music
+const failLog = [];
+const bad = new MicroBit(() => {}, (text, kind) => failLog.push(kind + ':' + text));
+bad.port = { writable: { getWriter() { throw new Error('gone'); } } };
+bad.connected = true;
+bad.send('flash', 1); bad.send('flash', 1);
+ok(failLog.filter((t) => /^err:could not send/.test(t)).length === 1, 'a failed send is reported once', failLog.join(' | '));
 
 // ------------------------------------------------- what mb() and hit() mean
 function session(prog, script, beats = 8) {

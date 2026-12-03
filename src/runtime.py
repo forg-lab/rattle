@@ -52,7 +52,7 @@ class Task:
         self.gen = None
         self.t = t
         self.dead = False
-        self.bpm = 60.0
+        self.bpm = _ROOM_BPM
         self.synth = 'saw'
         self.seed = 1
         self.line = -1      # where the live_loop was declared; -1 if unknown
@@ -68,17 +68,47 @@ class Task:
         # Reading counts as of this task's last sleep. What makes hit()
         # idempotent: asking twice in one pass gives the same answer, because
         # the mark only moves when the thread does.
-        self.mb_seen = {}
+        #
+        # A new thread starts having seen everything that came before it
+        # began. Otherwise its first pass answers hit() for a button pressed,
+        # or a trigger sent across a room, at any time since the page loaded.
+        self.mb_seen = _seqs_at(t - 2 * _EPS)
+        self.last = None    # when this thread last ran: what a late reading is late for
 
 
-def _prime(now):
-    global _NOW
+# In a room (src/net) the tempo a program starts at is the room's, and beats
+# are counted from the room's epoch rather than from this Run, so every(8) and
+# seq() agree between machines as well as between loops. Outside a room these
+# stay as they are: 60 bpm, and beat 0 where the first loop starts.
+_ROOM_BPM = 60.0
+_BEAT0 = None     # the room's beat number at _BEAT_T; None outside a room
+_BEAT_T = 0.0
+
+
+def _set_room_bpm(bpm):
+    global _ROOM_BPM
+    bpm = float(bpm)
+    if 0 < bpm < _INF:
+        _ROOM_BPM = bpm
+
+
+def _prime(now, beat0=None):
+    # beat0 comes with a Run that starts from silence in a room: `now` is then
+    # the next shared bar line, a little in the future, and beat0 its number.
+    # A hot swap primes with the time alone and leaves the count as it is.
+    global _NOW, _BEAT0, _BEAT_T, _ORIGIN
     _NOW = now
+    if beat0 is not None:
+        _BEAT0 = float(beat0)
+        _BEAT_T = now
+        _ORIGIN = now - _BEAT0 * 60.0 / _ROOM_BPM
 
 
 def _reset():
-    global _CUR, _EV, _ORIGIN, _USER
+    global _CUR, _EV, _ORIGIN, _USER, _BEAT0
     _ORIGIN = 0.0
+    _BEAT0 = None
+    _settle(True)       # what was on its way has arrived: values outlive a Stop
     _USER = None
     _SLIDERS.clear()
     _SLIDER_AUTO.clear()
@@ -126,8 +156,13 @@ def _spawn(nm, fn, sync, delay, line=-1):
         # rather than making the user wait out a beat of silence, and count
         # beats from here
         t0 = _NOW
-        _ORIGIN = t0
-        b0 = 0.0
+        if _BEAT0 is None:
+            _ORIGIN = t0
+            b0 = 0.0
+        else:
+            # in a room: the room's count, carried on at the room's tempo
+            b0 = _BEAT0 + (t0 - _BEAT_T) * (_ROOM_BPM / 60.0)
+            _ORIGIN = t0 - b0 * spb
     else:
         # start on the next beat past everything already scheduled, so a new
         # loop never emits into the past and lands in phase - the next beat
@@ -274,10 +309,11 @@ def _step(task, horizon):
         if d < 0:
             _bad_sleep(task, 'sleep(%s): can\'t sleep a negative number of beats' % _fmt(d))
             return
+        task.mb_seen = _seqs_at(task.t)
+        task.last = task.t
         task.t += d * (60.0 / task.bpm)
         if task.beats is not None:
             task.beats += d
-        task.mb_seen = dict(_MB_SEQ)
 
 
 _INF = float('inf')
@@ -318,6 +354,7 @@ _RELEASED = False
 def _run_until(now, horizon):
     global _NOW, _CUR, _RELEASED
     _NOW = now
+    _settle()
     # A loop released by one later in the order gets its turn in the same
     # pass, rather than a poll late.
     _RELEASED = True
@@ -604,10 +641,118 @@ def one_in(n):
 _MB = {}
 _MB_SEQ = {}
 
+# Readings that take effect at a time rather than at once: [at, name, value],
+# `at` in this machine's logical seconds. A room stamps every send() with the
+# beat it lands on (see send), and each machine holds it here until its own
+# threads reach that beat - which is what puts a trigger on the same beat for
+# everyone, however far ahead of the sound each of them is computing.
+#
+# Nothing is applied by a timer. mb() and hit() ask "as of this thread's
+# time", so two loops a lookahead apart each see a reading arrive at the same
+# musical moment. _settle() folds a reading into _MB once every thread is past
+# it, purely so this list stays short.
+_MB_DUE = []
+_MB_AT = {}       # name -> the `at` of the value now in _MB, if it came from here
+_LATE = 0         # readings that arrived after their beat had been computed
+_EPS = 1e-6
 
-def _set_mb(name, value):
+
+def _set_mb(name, value, quiet=False):
+    # quiet: a value to hold, not an event - what a room hands a newcomer.
+    # It sets what mb() reads and leaves hit() alone.
     _MB[name] = float(value)
-    _MB_SEQ[name] = _MB_SEQ.get(name, 0) + 1
+    if not quiet:
+        _MB_SEQ[name] = _MB_SEQ.get(name, 0) + 1
+
+
+def _value_at(name, t):
+    v = _MB.get(name, 0.0)
+    best = _MB_AT.get(name)
+    for d in _MB_DUE:
+        if d[1] == name and d[0] <= t + _EPS and (best is None or d[0] >= best):
+            best = d[0]
+            v = d[2]
+    return v
+
+
+def _seqs_at(t):
+    seqs = dict(_MB_SEQ)
+    for d in _MB_DUE:
+        if d[0] <= t + _EPS:
+            seqs[d[1]] = seqs.get(d[1], 0) + 1
+    return seqs
+
+
+def _seq_at(name, t):
+    n = _MB_SEQ.get(name, 0)
+    for d in _MB_DUE:
+        if d[1] == name and d[0] <= t + _EPS:
+            n += 1
+    return n
+
+
+def _settle(everything=False):
+    if not _MB_DUE:
+        return
+    # the earliest time any thread will next read at; with no thread left to
+    # read, there is nothing to wait for
+    floor = None
+    if not everything:
+        for nm in _ORDER:
+            tk = _TASKS.get(nm)
+            if tk is not None and not tk.dead and tk.wait is None:
+                if floor is None or tk.t < floor:
+                    floor = tk.t
+    keep = []
+    _MB_DUE.sort(key=lambda d: d[0])
+    for d in _MB_DUE:
+        if floor is not None and d[0] > floor + _EPS:
+            keep.append(d)
+            continue
+        at, name, value = d
+        # a late one must not put an older value back over a newer
+        if _MB_AT.get(name) is None or at >= _MB_AT[name]:
+            _MB[name] = value
+            _MB_AT[name] = at
+        _MB_SEQ[name] = _MB_SEQ.get(name, 0) + 1
+    _MB_DUE[:] = keep
+
+
+def _room_beat(t):
+    return _BEAT0 + (t - _BEAT_T) * (_ROOM_BPM / 60.0)
+
+
+def _lead():
+    # How far ahead a send() lands, in room beats: the fewest whole beats that
+    # give at least 0.4s. Everyone is computing a quarter of a second ahead of
+    # what they hear, so a message has to be for a beat nobody has reached
+    # yet, with room left over for the network.
+    n = int(math.ceil(0.4 * _ROOM_BPM / 60.0 - 1e-9))
+    return n if n > 1 else 1
+
+
+def _recv_mb(name, value, beat):
+    """A reading from the room, for a room beat. Sets _LATE to 1 if that beat
+    has already been computed here, in which case it is heard on the next pass
+    instead - as late as it is, and no later."""
+    global _LATE
+    _LATE = 0
+    if _BEAT0 is None or beat is None:
+        _set_mb(name, value)        # not on the room's count: nothing to wait for
+        return
+    at = _BEAT_T + (float(beat) - _BEAT0) * 60.0 / _ROOM_BPM
+    if at > _NOW + 5.0:
+        # Seconds ahead of anything we could be about to play: the sender is
+        # counting from somewhere else (a server restarted under one of us,
+        # say). Better now than whenever that turns out to be.
+        _LATE = 1
+        at = _NOW
+    for nm in _ORDER:
+        tk = _TASKS.get(nm)
+        if tk is not None and not tk.dead and tk.last is not None and tk.last >= at - _EPS:
+            _LATE = 1
+            break
+    _MB_DUE.append([at, name, float(value)])
 
 
 def mb(name, lo=None, hi=None):
@@ -617,7 +762,7 @@ def mb(name, lo=None, hi=None):
     sine(4, 50, 110) does. A channel nothing has sent yet reads 0, which is lo
     once mapped - silence rather than a crash when a board is unplugged.
     """
-    v = _MB.get(name, 0.0)
+    v = _value_at(name, _CUR.t) if (_MB_DUE and _CUR is not None) else _MB.get(name, 0.0)
     if lo is None and hi is None:
         return v
     if lo is None:
@@ -644,9 +789,97 @@ def hit(name):
     """
     if _CUR is None:
         return False
-    if not _MB.get(name, 0.0):
+    if not _MB_DUE:
+        if not _MB.get(name, 0.0):
+            return False
+        return _MB_SEQ.get(name, 0) != _CUR.mb_seen.get(name, 0)
+    if not _value_at(name, _CUR.t):
         return False
-    return _MB_SEQ.get(name, 0) != _CUR.mb_seen.get(name, 0)
+    return _seq_at(name, _CUR.t) != _CUR.mb_seen.get(name, 0)
+
+
+# ------------------------------------------------------------------ room
+#
+# send() is the other half of mb() and hit(): it publishes a channel, for
+# everyone in the room to read as if it came from a board.
+#
+# On the room's count (a Run that started on the room's bar line), a send is
+# for a beat: this one plus a delay, _lead() unless the program says. It is
+# held here until this machine's threads reach that beat, and it goes out on
+# the network at once, carrying the beat, for every other machine to do the
+# same. So the sender hears it when everyone does - one beat later at 120,
+# and on the same beat.
+#
+# delay=0 is allowed, and is the experiment: the sender hears it on the beat
+# it was sent, and everyone else as soon as it reaches them, which is after
+# that beat. That gap is the network, made audible.
+#
+# Off the count - no room, or a room whose downbeat this Run did not get -
+# there is no beat to name: the value is read here at once, or `delay` of
+# this thread's beats later if one was given.
+
+def _chan_ok(name):
+    if not name or len(name) > 32 or '0' <= name[0] <= '9':
+        return False
+    for c in name:
+        if not ('a' <= c <= 'z' or 'A' <= c <= 'Z' or '0' <= c <= '9' or c == '_'):
+            return False
+    return True
+
+
+def send(name, value=1, delay=None, _loc=None):
+    """Publish a channel to the room: send("ana_x", 0.7), or send("go").
+
+    Channels carry 0..1, like a board's. A bare send("go") is worth 1, which
+    is what hit("go") listens for. delay is how many beats from now it takes
+    effect, for everyone; left out, a room gives it a beat or so of notice.
+    """
+    name = _val(name)
+    if not isinstance(name, str) or not _chan_ok(name):
+        raise ValueError('send() needs a channel name made of letters, digits and _, '
+                         'like send("ana_x", 0.5) - got %s' % repr(name))
+    v = _val(value)
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        raise ValueError('send("%s", ...) needs a number from 0 to 1, not %s' % (name, repr(v)))
+    if v != v or v in (_INF, -_INF):
+        raise ValueError('send("%s", %s): needs a number from 0 to 1' % (name, v))
+    if (v < 0.0 or v > 1.0) and ('send', name) not in _WARNED:
+        _WARNED.add(('send', name))
+        _LOG.append('W|send("%s", %s): channels carry 0..1, so mb("%s", lo, hi) will clamp it - scale it before sending'
+                    % (name, _fmt(v), name))
+    d = _val(delay)
+    if d is not None:
+        try:
+            d = float(d)
+        except (TypeError, ValueError):
+            d = -1.0
+        if not (0.0 <= d < _INF):
+            # not an error: the message still matters more than when it lands
+            if ('send-delay', name) not in _WARNED:
+                _WARNED.add(('send-delay', name))
+                _LOG.append('W|send("%s", delay=%s): delay is a number of beats, 0 or more - using the usual one'
+                            % (name, delay if isinstance(delay, str) else _val(delay)))
+            d = None
+    # `in` is how many seconds after this call the value takes effect: what a
+    # listener with no beat count of its own - a micro:bit on the end of a
+    # cable - waits before acting on it.
+    if _BEAT0 is None:
+        if d:
+            wait = d * 60.0 / _CUR.bpm
+            _MB_DUE.append([_CUR.t + wait, name, v])
+            _emit('send', {'name': name, 'value': v, 'in': '%.4f' % wait}, _loc)
+        else:
+            _set_mb(name, v)
+            _emit('send', {'name': name, 'value': v}, _loc)
+        return
+    lead = _lead() if d is None else d
+    wait = lead * 60.0 / _ROOM_BPM
+    _MB_DUE.append([_CUR.t + wait, name, v])
+    # fixed-point, so the beat reads the same on every machine
+    _emit('send', {'name': name, 'value': v, 'beat': '%.6f' % (_room_beat(_CUR.t) + lead),
+                   'in': '%.4f' % wait}, _loc)
 
 
 def beat():
